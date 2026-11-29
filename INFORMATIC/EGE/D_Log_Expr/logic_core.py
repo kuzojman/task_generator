@@ -62,6 +62,84 @@ register_op("bxor", lambda a, b: a ^ b, "^", "int", True, True)
 OPS["div"] = lambda x, m: m > 0 and x % m == 0
 TYPE["div"] = "bool"
 
+# Неравенство на плоскости (x, y) -- тоже узел, а не лист:
+#   ("ineq", ("c", kind), ("c", cx), ("var", "x"), ("c", cy), ("var", "y"),
+#    ("c", op), rhs_node)
+# kind: "lin"  -- cx x + cy y;      "xy"   -- cx x·y;
+#       "quad" -- cx x^2 + cy y^2;  "parab" -- cy y - cx x^2;
+# op: "<=", "<", ">=", ">", "=="; rhs_node -- ("c", C) или ("var", "A").
+# В INFIX/TEX_INFIX узел не добавляется: печать задаётся в show/show_tex,
+# поэтому logic_selfcheck (перебор по INFIX) остаётся без изменений.
+_CMP = {"<=": lambda a, b: a <= b, "<": lambda a, b: a < b,
+        ">=": lambda a, b: a >= b, ">": lambda a, b: a > b,
+        "==": lambda a, b: a == b}
+
+
+def eval_ineq(kind, cx, x, cy, y, op, rhs):
+    """Левая часть неравенства на плоскости по kind, сравнение с rhs по op."""
+    if kind == "lin":
+        left = cx * x + cy * y
+    elif kind == "xy":
+        left = cx * x * y
+    elif kind == "quad":
+        left = cx * x * x + cy * y * y
+    elif kind == "parab":
+        left = cy * y - cx * x * x
+    else:
+        raise KeyError("ineq: неизвестный вид %r" % (kind,))
+    return _CMP[op](left, rhs)
+
+
+OPS["ineq"] = eval_ineq
+TYPE["ineq"] = "bool"
+
+#: Как печатать знак сравнения: в консоли и в LaTeX.
+CMP_TEXT = {"<=": "≤", "<": "<", ">=": "≥", ">": ">", "==": "="}
+CMP_TEX = {"<=": r"\le", "<": "<", ">=": r"\ge", ">": ">", "==": "="}
+
+
+def _ineq_term(coef, body):
+    """Одночлен coef·body: без нулевых, без «1·» и с «-» вместо «-1·»."""
+    if coef == 0 or not body:
+        return ""
+    if coef == 1:
+        return body
+    if coef == -1:
+        return "-" + body
+    return "%d%s" % (coef, body)
+
+
+def _ineq_sum(terms):
+    """Сумма одночленов со знаками: «2x - y»; «0», если слагаемых нет."""
+    text = ""
+    for term in terms:
+        if not term:
+            continue
+        if not text:
+            text = term
+        elif term.startswith("-"):
+            text += " - " + term[1:]
+        else:
+            text += " + " + term
+    return text or "0"
+
+
+def _ineq_left(kind, cx, cy, tex=False):
+    """Левая часть неравенства: «2x + 3y», «x · y», «x^2 + y^2», «y - x^2»."""
+    square = "x^{2}" if tex else "x^2"
+    square_y = "y^{2}" if tex else "y^2"
+    if kind == "lin":
+        terms = [_ineq_term(cx, "x"), _ineq_term(cy, "y")]
+    elif kind == "xy":
+        terms = [_ineq_term(cx, r"x \cdot y" if tex else "x · y")]
+    elif kind == "quad":
+        terms = [_ineq_term(cx, square), _ineq_term(cy, square_y)]
+    elif kind == "parab":
+        terms = [_ineq_term(cy, "y"), _ineq_term(-cx, square)]
+    else:
+        terms = []
+    return _ineq_sum(terms)
+
 
 def is_bool(f):
     return TYPE.get(f[0]) == "bool"
@@ -110,6 +188,9 @@ def show(f):
         return "¬" + wrap(b)
     if k == "div":
         return f"ДЕЛ({show(f[1])}, {show(f[2])})"
+    if k == "ineq":
+        return "%s %s %s" % (_ineq_left(f[1][1], f[2][1], f[4][1]),
+                             CMP_TEXT[f[6][1]], show(f[7]))
     if k in INFIX:
         return f"{wrap(f[1])} {INFIX[k]} {wrap(f[2])}"
     return str(f)
@@ -160,6 +241,9 @@ def show_tex(f):
         return r"\neg " + wrap_tex(b)
     if k == "div":
         return (r"\text{ДЕЛ}(" + show_tex(f[1]) + ", " + show_tex(f[2]) + ")")
+    if k == "ineq":
+        return "%s %s %s" % (_ineq_left(f[1][1], f[2][1], f[4][1], True),
+                             CMP_TEX[f[6][1]], show_tex(f[7]))
     if k in TEX_INFIX:
         return f"{wrap_tex(f[1])} {TEX_INFIX[k]} {wrap_tex(f[2])}"
     return str(f)
